@@ -1,7 +1,9 @@
 # Build openclaw from source to avoid npm packaging gaps (some dist files are not shipped).
-# Node 24: OpenClaw >= 2026.9.3 requires node >=24.16 <25 (package.json engines). The digest is
-# the node:24-bookworm image upstream's own Dockerfile builds v2026.10.5 with.
-FROM node:24-bookworm@sha256:64af3819f9275802414d7cdc38c27e9d82bd564dec4d4da87d008255d36c63b4 AS openclaw-build
+# Node 24: OpenClaw >= 2026.9.3 requires node >=24.16 <25 (package.json engines), and since
+# 2026.12 it prints a SECURITY WARNING on every CLI call below 24.22.1 (node-version.mjs
+# NODE_SECURITY_RELEASE_FLOORS). Pinned to the Node patch upstream's Dockerfile builds v2026.12.4
+# with (24.22.1); upstream moved to trixie, this template stays on bookworm.
+FROM node:24.22.1-bookworm@sha256:d862bb5d082c5ae0210ac07e8c0344cb8cf7bef6d78e9b8c50c179da923108ea AS openclaw-build
 
 # Dependencies needed for openclaw build
 RUN apt-get update \
@@ -49,12 +51,8 @@ RUN pnpm build && pnpm ui:install && pnpm ui:build
 RUN test -f dist/entry.js && node dist/entry.js --version | tee /dev/stderr | grep -q "${OPENCLAW_GIT_REF#v}"
 
 
-# Build blogwatcher (RSS/blog feed scanner for ticket pipeline)
-FROM golang:1.24-bookworm AS blogwatcher-build
-RUN go install github.com/Hyaxia/blogwatcher/cmd/blogwatcher@latest
-
 # Runtime image (same Node as the build: dist/ and every native module must match it).
-FROM node:24-bookworm@sha256:64af3819f9275802414d7cdc38c27e9d82bd564dec4d4da87d008255d36c63b4
+FROM node:24.22.1-bookworm@sha256:d862bb5d082c5ae0210ac07e8c0344cb8cf7bef6d78e9b8c50c179da923108ea
 ENV NODE_ENV=production
 
 RUN apt-get update \
@@ -70,6 +68,9 @@ RUN apt-get update \
     libgomp1 \
     libsqlite3-0 \
     libsqlite3-dev \
+    acl \
+    lsof \
+    psmisc \
   && rm -rf /var/lib/apt/lists/*
 
 # Install Bun (general-purpose JS runtime; previously pulled in for the qmd sidecar)
@@ -105,19 +106,12 @@ WORKDIR /app
 COPY package.json ./
 RUN npm install --omit=dev && npm cache clean --force
 
-# Playwright: install OS-level dependencies only (browser binaries live in persistent /data volume)
-RUN npx playwright install-deps chromium
-ENV PLAYWRIGHT_BROWSERS_PATH=/data/.playwright-browsers
-
 # Copy built openclaw
 COPY --from=openclaw-build /openclaw /openclaw
 
 # Provide an openclaw executable
 RUN printf '%s\n' '#!/usr/bin/env bash' 'exec node /openclaw/dist/entry.js "$@"' > /usr/local/bin/openclaw \
   && chmod +x /usr/local/bin/openclaw
-
-# blogwatcher – RSS/blog feed scanner
-COPY --from=blogwatcher-build /go/bin/blogwatcher /usr/local/bin/blogwatcher
 
 COPY src ./src
 
