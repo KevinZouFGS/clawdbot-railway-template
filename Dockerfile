@@ -1,9 +1,9 @@
 # Build openclaw from source to avoid npm packaging gaps (some dist files are not shipped).
 # Node 24: OpenClaw >= 2026.9.3 requires node >=24.16 <25 (package.json engines), and since
-# 2026.12 it prints a SECURITY WARNING on every CLI call below 24.22.1 (node-version.mjs
-# NODE_SECURITY_RELEASE_FLOORS). Pinned to the Node patch upstream's Dockerfile builds v2026.12.4
-# with (24.22.1); upstream moved to trixie, this template stays on bookworm.
-FROM node:24.22.1-bookworm@sha256:d862bb5d082c5ae0210ac07e8c0344cb8cf7bef6d78e9b8c50c179da923108ea AS openclaw-build
+# 2026.12 it prints a SECURITY WARNING on every CLI call below its floor (node-version.mjs
+# NODE_SECURITY_RELEASE_FLOORS): 24.24.0 for v2026.12.18. Upstream moved to trixie, this
+# template stays on bookworm.
+FROM node:24.24.0-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f AS openclaw-build
 
 # Dependencies needed for openclaw build
 RUN apt-get update \
@@ -26,7 +26,7 @@ WORKDIR /openclaw
 
 # Pin to a known-good ref (tag/branch). Override in Railway template settings if needed.
 # Using a released tag avoids build breakage when `main` temporarily references unpublished packages.
-ARG OPENCLAW_GIT_REF=v2026.12.4
+ARG OPENCLAW_GIT_REF=v2026.12.18
 RUN git clone --depth 1 --branch "${OPENCLAW_GIT_REF}" https://github.com/openclaw/openclaw.git .
 
 # Patch: relax version requirements for packages that may reference unpublished versions.
@@ -52,7 +52,7 @@ RUN test -f dist/entry.js && node dist/entry.js --version | tee /dev/stderr | gr
 
 
 # Runtime image (same Node as the build: dist/ and every native module must match it).
-FROM node:24.22.1-bookworm@sha256:d862bb5d082c5ae0210ac07e8c0344cb8cf7bef6d78e9b8c50c179da923108ea
+FROM node:24.24.0-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f
 ENV NODE_ENV=production
 
 RUN apt-get update \
@@ -63,8 +63,8 @@ RUN apt-get update \
     python3-venv \
     vim \
     git \
-    cmake \
-    clang \
+    tmux \
+    libjemalloc2 \
     libgomp1 \
     libsqlite3-0 \
     libsqlite3-dev \
@@ -73,15 +73,9 @@ RUN apt-get update \
     psmisc \
   && rm -rf /var/lib/apt/lists/*
 
-# Install Bun (general-purpose JS runtime; previously pulled in for the qmd sidecar)
-RUN curl -fsSL https://bun.sh/install | bash
-ENV PATH="/root/.bun/bin:${PATH}"
-
-# NOTE: the qmd install was removed here. OpenClaw 2026.8.1 retired the QMD memory
-# backend — builtin memory (per-agent SQLite, BM25 + vectors) is now the only engine —
-# so the sidecar and its node-llama-cpp build were dead weight in the image.
-# This also drops the tobi/qmd `transaction<...>` type patch from 234a428, which existed
-# only to keep that build alive.
+# tmux keeps operator sessions across a dropped connection; libjemalloc2 is the gateway's
+# allocator (/data/workspace/gateway-malloc.sh). A native module that must be rebuilt
+# (better-sqlite3) uses the base image's gcc, make and python3.
 
 # Install Claude Code CLI
 RUN curl -fsSL https://claude.ai/install.sh | bash \
